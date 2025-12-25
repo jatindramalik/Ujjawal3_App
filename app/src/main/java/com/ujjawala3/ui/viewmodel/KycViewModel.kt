@@ -33,7 +33,7 @@ class KycViewModel : ViewModel() {
 
     // TODO: Replace with your Google Apps Script URL
     private val sheetsService = GoogleSheetsService(
-        scriptUrl = "https://script.google.com/macros/s/AKfycbxPW7CPrZ6OMTvd5tHj9bfsLZWh1lWB612-hpXV0i2234FJdBA05OZf2DQuFksoUeDd/exec"
+        scriptUrl = "https://script.google.com/macros/s/AKfycbx4Bz6n552aQ18K6mm5g1YkZMir3ULmZREbEi2ZM6Tp_uf_iTjHVdSWwON2CSSQGSh9/exec"
     )
 
     fun updateCandidateName(name: String) {
@@ -58,16 +58,20 @@ class KycViewModel : ViewModel() {
             return
         }
 
-        // Debounce: Wait 500ms after user stops typing
+        // Debounce: Wait 500ms after user stops typing before checking
         _isCheckingAadhaar.value = true
         aadhaarCheckJob = viewModelScope.launch {
-            delay(500) // Wait 500ms for user to finish typing
+            delay(500)
             
             sheetsService.checkAadhaarNumber(number) { exists, message ->
                 _isCheckingAadhaar.value = false
                 _aadhaarCheckStatus.value = AadhaarCheckStatus(
                     exists = exists,
-                    message = message ?: if (exists) "This Aadhaar number is already registered" else "Aadhaar number is available"
+                    message = message ?: if (exists) {
+                        "This Aadhaar number is already registered"
+                    } else {
+                        "Aadhaar number is available"
+                    }
                 )
             }
         }
@@ -118,7 +122,7 @@ class KycViewModel : ViewModel() {
             return "Please wait, Aadhaar number is being validated..."
         }
         
-        // Check if Aadhaar number already exists (duplicate) - this is critical
+        // Check if Aadhaar number already exists (duplicate)
         val aadhaarStatus = _aadhaarCheckStatus.value
         if (aadhaarStatus != null && aadhaarStatus.exists) {
             return aadhaarStatus.message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
@@ -184,20 +188,17 @@ class KycViewModel : ViewModel() {
                             )
                             _submitMessage.value = message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
                         } else {
-                            // Aadhaar is available, proceed with submission
                             proceedWithSubmission()
                         }
                     }
                 }
                 return
             } else if (currentStatus.exists) {
-                // Duplicate already detected
                 _submitMessage.value = currentStatus.message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
                 return
             }
         }
 
-        // Proceed with normal submission
         proceedWithSubmission()
     }
     

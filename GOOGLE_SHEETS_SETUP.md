@@ -32,14 +32,34 @@ var EXISTING_AADHAAR_SHEET_ID = '1xd85s8Zx29nFUf59Jd47hOCKlNmgH4pQpJFtyMoQd60';
 var EXISTING_AADHAAR_COLUMN_INDEX = 4; // Column D in the existing sheet
 
 // Configuration for current sheet (where new KYC data is submitted)
-var CURRENT_SHEET_AADHAAR_COLUMN_INDEX = 2; // Column B in the current sheet (based on row structure) 
+var CURRENT_SHEET_AADHAAR_COLUMN_INDEX = 2; // Column B in the current sheet (based on row structure)
+
+// Configuration: Email authorization sheet
+// Create a new Google Sheet with authorized email addresses in Column A
+// Copy the Sheet ID from the URL and paste it below
+var AUTHORIZED_EMAILS_SHEET_ID = '12LIS2U0z_CZ7FaEs2EgDcIoUaWWLkWCd8hvZbz_iYg4';
+var AUTHORIZED_EMAILS_COLUMN_INDEX = 1; // Column A (1 = A, 2 = B, etc.) 
 
 function doPost(e) {
   try {
+    // Check if request has data
+    if (!e.postData || !e.postData.contents) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'isAuthorized': false,
+        'message': 'No data received'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
     var data = JSON.parse(e.postData.contents);
     
+    // IMPORTANT: Check email validation FIRST before other actions
+    // Check if this is an email validation request
+    if (data.action === 'validateEmail' && data.email) {
+      return validateEmail(data.email);
+    }
+    
     // Check if this is an Aadhaar check request
-    if (data.action === 'checkAadhaar') {
+    if (data.action === 'checkAadhaar' && data.aadhaarNumber) {
       return checkAadhaarExists(data.aadhaarNumber);
     }
     
@@ -237,6 +257,50 @@ function checkAadhaarExists(aadhaarNumber) {
   }
 }
 
+// Email validation function
+function validateEmail(email) {
+  try {
+    // Normalize email (lowercase, trim)
+    var searchEmail = String(email).toLowerCase().trim();
+    
+    // Open the authorized emails sheet
+    var authSheet = SpreadsheetApp.openById(AUTHORIZED_EMAILS_SHEET_ID).getActiveSheet();
+    var lastRow = authSheet.getLastRow();
+    
+    if (lastRow < 1) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'isAuthorized': false,
+        'message': 'No authorized emails found. Please contact administrator.'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Get all authorized emails from the specified column
+    var emailRange = authSheet.getRange(1, AUTHORIZED_EMAILS_COLUMN_INDEX, lastRow, 1);
+    var emailValues = emailRange.getValues();
+    
+    // Check if the email exists in the list
+    var isAuthorized = false;
+    for (var i = 0; i < emailValues.length; i++) {
+      var cellEmail = String(emailValues[i][0]).toLowerCase().trim();
+      if (cellEmail === searchEmail && cellEmail !== '') {
+        isAuthorized = true;
+        break;
+      }
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({
+      'isAuthorized': isAuthorized,
+      'message': isAuthorized ? 'Email authorized' : 'Email not authorized. Please contact administrator.'
+    })).setMimeType(ContentService.MimeType.JSON);
+    
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({
+      'isAuthorized': false,
+      'message': 'Error validating email: ' + error.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
 // Optional: Handle OPTIONS request for CORS preflight
 function doOptions() {
   return ContentService.createTextOutput('')
@@ -246,7 +310,21 @@ function doOptions() {
 
 **Important Configuration Steps:**
 
-1. **Set the Existing Aadhaar Sheet ID:**
+1. **Set up Authorized Emails Sheet (NEW - Required for Login):**
+   - Create a new Google Sheet (or use an existing one)
+   - In Column A, list all authorized email addresses (one per row)
+   - Example:
+     ```
+     Column A
+     user1@example.com
+     user2@example.com
+     admin@example.com
+     ```
+   - Copy the Sheet ID from the URL (the long string between `/d/` and `/edit`)
+   - Update `AUTHORIZED_EMAILS_SHEET_ID` in the script with your Sheet ID
+   - Update `AUTHORIZED_EMAILS_COLUMN_INDEX` if your emails are in a different column
+
+2. **Set the Existing Aadhaar Sheet ID:**
    - Open your existing Google Sheet that contains Aadhaar numbers
    - Copy the Sheet ID from the URL (the long string between `/d/` and `/edit`)
    - Replace the value in `EXISTING_AADHAAR_SHEET_ID` with your Sheet ID
@@ -302,6 +380,49 @@ function doOptions() {
 3. Check your Google Sheet - the data should appear in a new row
 
 ## Troubleshooting
+
+### Login Error: "Invalid response format" or "Email not authorized"
+
+If you're getting these errors during login, check the following:
+
+1. **Verify Google Apps Script is Updated:**
+   - Make sure your Google Apps Script has the `validateEmail` function
+   - Check that the `doPost` function checks for `data.action === 'validateEmail'` first
+   - The script should return `{isAuthorized: true/false, message: "..."}` format
+
+2. **Check Authorized Emails Sheet:**
+   - Verify the `AUTHORIZED_EMAILS_SHEET_ID` is correct in your script
+   - Make sure the sheet has email addresses in Column A
+   - Check that the emails are in lowercase (the script normalizes them)
+
+3. **Test the Script Manually:**
+   - In Google Apps Script editor, create a test function:
+   ```javascript
+   function testEmailValidation() {
+     var testData = {
+       action: 'validateEmail',
+       email: 'your-test-email@example.com'
+     };
+     var mockEvent = {
+       postData: {
+         contents: JSON.stringify(testData)
+       }
+     };
+     var result = doPost(mockEvent);
+     Logger.log(result.getContent());
+   }
+   ```
+   - Run this function and check the logs (View → Logs)
+   - The output should be: `{"isAuthorized":true/false,"message":"..."}`
+
+4. **Check Script Permissions:**
+   - Make sure the script has permission to access your authorized emails sheet
+   - When you first run it, you'll be asked to authorize it
+
+5. **Verify Deployment:**
+   - Make sure you've deployed the script as a Web App
+   - Copy the deployment URL (ends with `/exec`)
+   - Update the URL in both `LoginViewModel.kt` and `KycViewModel.kt`
 
 ### 401 Unauthorized Error (Most Common)
 

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.rememberDatePickerState
@@ -39,12 +40,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ujjawala3.data.RelationType
 import com.ujjawala3.ui.viewmodel.KycViewModel
+import com.ujjawala3.ui.viewmodel.LoginViewModel
 import java.text.SimpleDateFormat
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun KycFormScreen(viewModel: KycViewModel) {
+fun KycFormScreen(
+    viewModel: KycViewModel,
+    loginViewModel: LoginViewModel? = null
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val kycData by viewModel.kycData.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
     val submitMessage by viewModel.submitMessage.collectAsStateWithLifecycle()
@@ -80,6 +86,21 @@ fun KycFormScreen(viewModel: KycViewModel) {
                 )
                 .padding(24.dp)
         ) {
+            // Logout Button (top right)
+            loginViewModel?.let { loginVM ->
+                IconButton(
+                    onClick = { loginVM.logout(context) },
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Logout,
+                        contentDescription = "Logout",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+            
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally

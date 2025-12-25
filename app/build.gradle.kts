@@ -71,6 +71,9 @@ dependencies {
     // Date Picker
     implementation(libs.datepicker.compose)
     
+    // DataStore
+    implementation(libs.androidx.datastore.preferences)
+    
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

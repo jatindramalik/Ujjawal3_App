@@ -188,5 +188,122 @@ class GoogleSheetsService(
             }
         })
     }
+
+    fun validateEmail(
+        email: String,
+        onResult: (Boolean, String?) -> Unit // Boolean = authorized, String = message
+    ) {
+        if (scriptUrl.isEmpty()) {
+            onResult(false, "Script URL not configured")
+            return
+        }
+
+        val normalizedEmail = email.lowercase().trim()
+        if (normalizedEmail.isBlank() || !android.util.Patterns.EMAIL_ADDRESS.matcher(normalizedEmail).matches()) {
+            onResult(false, "Please enter a valid email address")
+            return
+        }
+
+        val jsonObject = JsonObject().apply {
+            addProperty("action", "validateEmail")
+            addProperty("email", normalizedEmail)
+        }
+
+        val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
+        
+        val request = Request.Builder()
+            .url(scriptUrl)
+            .post(requestBody)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Handler(Looper.getMainLooper()).post {
+                    onResult(false, "Network error: ${e.message}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val responseBody = it.body?.string() ?: ""
+                    
+                    if (it.isSuccessful) {
+                        try {
+                            // Check if response body is empty
+                            if (responseBody.isBlank()) {
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(false, "Empty response from server. Please check Google Apps Script.")
+                                }
+                                return
+                            }
+                            
+                            // Trim and clean the response
+                            val cleanedResponse = responseBody.trim()
+                            val jsonResponse = gson.fromJson(cleanedResponse, JsonObject::class.java)
+                            
+                            // Check if response has isAuthorized field (email validation response)
+                            if (jsonResponse.has("isAuthorized")) {
+                                val isAuthorized = try {
+                                    jsonResponse.get("isAuthorized")?.asBoolean ?: false
+                                } catch (e: Exception) {
+                                    // Try as string if boolean fails
+                                    jsonResponse.get("isAuthorized")?.asString?.toBoolean() ?: false
+                                }
+                                
+                                var message = jsonResponse.get("message")?.asString
+                                
+                                // Filter out any KYC-related success messages that might have leaked
+                                if (message != null) {
+                                    if (message.contains("KYC", ignoreCase = true) || 
+                                        message.contains("saved successfully", ignoreCase = true) ||
+                                        message.contains("Data saved", ignoreCase = true)) {
+                                        message = if (isAuthorized) {
+                                            "Email authorized"
+                                        } else {
+                                            "Email not authorized. Please contact administrator."
+                                        }
+                                    }
+                                }
+                                
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(isAuthorized, message)
+                                }
+                            } else if (jsonResponse.has("status")) {
+                                // This might be a KYC submission response - check if it's an error
+                                val status = jsonResponse.get("status")?.asString
+                                val message = jsonResponse.get("message")?.asString
+                                
+                                if (status?.equals("error", ignoreCase = true) == true) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        onResult(false, message ?: "Email validation failed")
+                                    }
+                                } else {
+                                    // Got a success response but it's not for email validation
+                                    Handler(Looper.getMainLooper()).post {
+                                        onResult(false, "Email not authorized. Please contact administrator.")
+                                    }
+                                }
+                            } else {
+                                // Response doesn't have expected fields
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(false, "Email not authorized. Please contact administrator.")
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                onResult(false, "Email not authorized. Please contact administrator.")
+                            }
+                        }
+                    } else {
+                        Handler(Looper.getMainLooper()).post {
+                            onResult(false, "Network error ${it.code}. Please check your connection.")
+                        }
+                    }
+                }
+            }
+        })
+    }
 }
 
