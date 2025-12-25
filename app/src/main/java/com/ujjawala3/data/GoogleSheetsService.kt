@@ -23,6 +23,7 @@ class GoogleSheetsService(
 
     fun submitKycData(
         kycData: KycData,
+        submittedBy: String,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -42,6 +43,7 @@ class GoogleSheetsService(
             addProperty("nomineeDateOfBirth", kycData.nomineeDateOfBirth)
             addProperty("nomineeAadhaarNumber", kycData.nomineeAadhaarNumber)
             addProperty("relationWithCandidate", kycData.relationWithCandidate)
+            addProperty("submittedBy", submittedBy)
         }
 
         val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)

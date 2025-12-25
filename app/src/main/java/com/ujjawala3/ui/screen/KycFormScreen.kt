@@ -56,6 +56,7 @@ fun KycFormScreen(
     val submitMessage by viewModel.submitMessage.collectAsStateWithLifecycle()
     val aadhaarCheckStatus by viewModel.aadhaarCheckStatus.collectAsStateWithLifecycle()
     val isCheckingAadhaar by viewModel.isCheckingAadhaar.collectAsStateWithLifecycle()
+    val userEmail by loginViewModel?.email?.collectAsStateWithLifecycle() ?: remember { mutableStateOf("") }
 
     var showCandidateDatePicker by remember { mutableStateOf(false) }
     var showNomineeDatePicker by remember { mutableStateOf(false) }
@@ -502,7 +503,7 @@ fun KycFormScreen(
                 }
 
                 Button(
-                    onClick = { viewModel.submitForm() },
+                    onClick = { viewModel.submitForm(userEmail) },
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp),

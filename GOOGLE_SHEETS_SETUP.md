@@ -150,7 +150,8 @@ function doPost(e) {
       data.nomineeName,
       data.nomineeDateOfBirth,
       data.nomineeAadhaarNumber,
-      data.relationWithCandidate
+      data.relationWithCandidate,
+      data.submittedBy
     ];
     
     sheet.appendRow(row);

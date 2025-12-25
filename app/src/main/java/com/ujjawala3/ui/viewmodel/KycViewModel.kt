@@ -162,7 +162,7 @@ class KycViewModel : ViewModel() {
         }
     }
 
-    fun submitForm() {
+    fun submitForm(submittedBy: String) {
         val error = validateForm()
         if (error != null) {
             _submitMessage.value = error
@@ -188,7 +188,7 @@ class KycViewModel : ViewModel() {
                             )
                             _submitMessage.value = message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
                         } else {
-                            proceedWithSubmission()
+                            proceedWithSubmission(submittedBy)
                         }
                     }
                 }
@@ -199,16 +199,17 @@ class KycViewModel : ViewModel() {
             }
         }
 
-        proceedWithSubmission()
+        proceedWithSubmission(submittedBy)
     }
     
-    private fun proceedWithSubmission() {
+    private fun proceedWithSubmission(submittedBy: String) {
         _isSubmitting.value = true
         _submitMessage.value = null
 
         viewModelScope.launch {
             sheetsService.submitKycData(
                 kycData = _kycData.value,
+                submittedBy = submittedBy,
                 onSuccess = {
                     _isSubmitting.value = false
                     _submitMessage.value = "KYC data submitted successfully!"
