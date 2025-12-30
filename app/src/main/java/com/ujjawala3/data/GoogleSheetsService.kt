@@ -371,5 +371,77 @@ class GoogleSheetsService(
             }
         })
     }
+
+    fun getAadhaarData(
+        aadhaarNumber: String,
+        onResult: (KycData?, String?) -> Unit // KycData = fetched data, String = error message
+    ) {
+        if (scriptUrl.isEmpty()) {
+            onResult(null, "Script URL not configured")
+            return
+        }
+
+        if (aadhaarNumber.length != 12 || !aadhaarNumber.all { it.isDigit() }) {
+            onResult(null, "Invalid Aadhaar number format")
+            return
+        }
+
+        val jsonObject = JsonObject().apply {
+            addProperty("action", "getAadhaarData")
+            addProperty("aadhaarNumber", aadhaarNumber)
+        }
+
+        val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
+        
+        val request = Request.Builder()
+            .url(scriptUrl)
+            .post(requestBody)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Handler(Looper.getMainLooper()).post {
+                    onResult(null, "Network error: ${e.message}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val responseBody = it.body?.string() ?: ""
+                    
+                    if (it.isSuccessful) {
+                        try {
+                            val jsonResponse = gson.fromJson(responseBody, JsonObject::class.java)
+                            val status = jsonResponse.get("status")?.asString
+                            
+                            if (status == "success") {
+                                val dataObject = jsonResponse.getAsJsonObject("data")
+                                val fetchedData = gson.fromJson(dataObject, KycData::class.java)
+                                
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(fetchedData, null)
+                                }
+                            } else {
+                                val message = jsonResponse.get("message")?.asString ?: "Failed to fetch data"
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(null, message)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                onResult(null, "Error parsing response: ${e.message}")
+                            }
+                        }
+                    } else {
+                        Handler(Looper.getMainLooper()).post {
+                            onResult(null, "Error ${it.code}: ${it.message}")
+                        }
+                    }
+                }
+            }
+        })
+    }
 }
 

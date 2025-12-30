@@ -16,13 +16,9 @@ data class KycData(
 )
 
 enum class RelationType(val displayName: String) {
-    SPOUSE("Spouse"),
-    SON("Son"),
-    DAUGHTER("Daughter"),
-    FATHER("Father"),
-    MOTHER("Mother"),
-    BROTHER("Brother"),
-    SISTER("Sister"),
+    WO("WO"),
+    DO("DO"),
+    CO("CO"),
     OTHER("Other")
 }
 

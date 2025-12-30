@@ -1,5 +1,6 @@
 package com.ujjawala3.ui.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ujjawala3.data.AadhaarCheckStatus
@@ -78,6 +79,31 @@ class KycViewModel : ViewModel() {
                 // Automatically set Aadhaar type based on validation result
                 val aadhaarType = if (exists) "Existing" else "New"
                 _kycData.value = _kycData.value.copy(aadhaarType = aadhaarType)
+                
+                // If Aadhaar exists, fetch and autofill the data
+                if (exists) {
+                    fetchAndAutofillAadhaarData(number)
+                }
+            }
+        }
+    }
+
+    private fun fetchAndAutofillAadhaarData(aadhaarNumber: String) {
+        viewModelScope.launch {
+            sheetsService.getAadhaarData(aadhaarNumber) { fetchedData, error ->
+                if (fetchedData != null) {
+                    // Autofill the form with fetched data
+                    // Preserve the current Aadhaar number and type
+                    _kycData.value = fetchedData.copy(
+                        aadhaarNumber = aadhaarNumber,
+                        aadhaarType = "Existing"
+                    )
+                    _submitMessage.value = "Form auto-filled with existing data"
+                } else {
+                    // Error fetching data, but don't show error to user
+                    // They can still manually fill the form
+                    Log.d("KycViewModel", "Could not autofill: $error")
+                }
             }
         }
     }

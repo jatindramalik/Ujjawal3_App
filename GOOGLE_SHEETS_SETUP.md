@@ -68,6 +68,11 @@ function doPost(e) {
       return checkAadhaarExists(data.aadhaarNumber);
     }
     
+    // Check if this is a get Aadhaar data request (for autofill)
+    if (data.action === 'getAadhaarData' && data.aadhaarNumber) {
+      return getAadhaarData(data.aadhaarNumber);
+    }
+    
     // Check if this is a records fetch request
     if (data.action === 'getKycData') {
       return getKycData();
@@ -232,6 +237,123 @@ function getKycData() {
   }
 }
 
+// Fetch data for a specific Aadhaar number (for autofill feature)
+function getAadhaarData(aadhaarNumber) {
+  try {
+    var searchAadhaar = String(aadhaarNumber).trim().replace(/\s+/g, '');
+    var existingSpreadsheet = SpreadsheetApp.openById(EXISTING_AADHAAR_SHEET_ID);
+    
+    // Get the specific sheet tab by name if configured, otherwise use first sheet
+    var existingSheet = null;
+    if (EXISTING_AADHAAR_SHEET_NAME) {
+      existingSheet = existingSpreadsheet.getSheetByName(EXISTING_AADHAAR_SHEET_NAME);
+      if (!existingSheet) {
+        existingSheet = existingSpreadsheet.getSheets()[0];
+      }
+    } else {
+      existingSheet = existingSpreadsheet.getSheets()[0];
+    }
+    
+    if (!existingSheet) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'Could not access existing Aadhaar sheet'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    var lastRow = existingSheet.getLastRow();
+    if (lastRow < 2) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'No data found in existing sheet'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Get all data from the sheet (assuming headers are in row 1)
+    var dataRange = existingSheet.getRange(1, 1, lastRow, existingSheet.getLastColumn());
+    var allData = dataRange.getValues();
+    
+    // Find the row with matching Aadhaar number
+    // Assuming Aadhaar is in column D (index 3, since arrays are 0-indexed)
+    var aadhaarColumnIndex = EXISTING_AADHAAR_COLUMN_INDEX - 1; // Convert to 0-based index
+    
+    for (var i = 1; i < allData.length; i++) { // Start from row 2 (skip header)
+      var rowAadhaar = String(allData[i][aadhaarColumnIndex] || '').trim().replace(/\s+/g, '');
+      if (rowAadhaar === searchAadhaar) {
+        // Found the matching row - return all data
+        // Column mapping based on actual sheet structure (ignoring Column A - Email):
+        // Column A (0): Email - IGNORED
+        // Column B (1): Candidate Mobile
+        // Column C (2): Candidate Name
+        // Column D (3): Candidate Aadhaar
+        // Column E (4): Relationship (WO/DO format) - Guardian/Husband/Father name
+        // Column F (5): Nominee Name
+        // Column G (6): Address
+        // Column H (7): Date of Birth
+        var rowData = allData[i];
+        
+        // Format date if it exists (handle different date formats)
+        var dateOfBirth = '';
+        if (rowData[7]) {
+          var dobValue = rowData[7];
+          // If it's a Date object, format it as dd-mm-yyyy
+          if (dobValue instanceof Date) {
+            var day = String(dobValue.getDate()).padStart(2, '0');
+            var month = String(dobValue.getMonth() + 1).padStart(2, '0');
+            var year = dobValue.getFullYear();
+            dateOfBirth = day + '-' + month + '-' + year;
+          } else {
+            // If it's already a string, validate and use it
+            var dobString = String(dobValue).trim();
+            // Check if it looks like a date (contains numbers and separators)
+            // Accept formats like: dd-mm-yyyy, dd/mm/yyyy, yyyy-mm-dd, etc.
+            if (dobString.match(/\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}/)) {
+              // If it's in yyyy-mm-dd format, convert to dd-mm-yyyy
+              if (dobString.match(/^\d{4}[-\/]\d{1,2}[-\/]\d{1,2}/)) {
+                var parts = dobString.split(/[-\/]/);
+                dateOfBirth = parts[2] + '-' + parts[1] + '-' + parts[0];
+              } else {
+                dateOfBirth = dobString;
+              }
+            } else {
+              // If it doesn't look like a date, leave it empty to avoid wrong data
+              dateOfBirth = '';
+            }
+          }
+        }
+        
+        return ContentService.createTextOutput(JSON.stringify({
+          'status': 'success',
+          'data': {
+            'candidateName': rowData[2] || '',           // Column C (index 2)
+            'aadhaarNumber': rowData[aadhaarColumnIndex] || '', // Column D (index 3)
+            'dateOfBirth': dateOfBirth,                  // Column H (index 7) - formatted
+            'rationCardNumber': '',                       // Not in this sheet - leave empty
+            'villageLocality': rowData[6] || '',         // Column G (index 6) - Address
+            'mobileNumber': rowData[1] || '',            // Column B (index 1)
+            'nomineeName': rowData[5] || '',            // Column F (index 5) - Nominee Name
+            'nomineeDateOfBirth': '',                    // Not in this sheet - leave empty
+            'nomineeAadhaarNumber': '',                  // Not in this sheet - leave empty
+            'relationWithCandidate': rowData[4] || ''   // Column E (index 4) - Relationship
+          }
+        })).setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+    
+    // Aadhaar not found
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'error',
+      'message': 'Aadhaar number not found in existing sheet'
+    })).setMimeType(ContentService.MimeType.JSON);
+    
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'error',
+      'message': 'Error fetching Aadhaar data: ' + error.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
 // Optional: Handle OPTIONS request for CORS preflight
 function doOptions() {
   return ContentService.createTextOutput('')
@@ -281,9 +403,24 @@ function doOptions() {
    - It does **NOT** check the current submission sheet (where new KYC data is being saved)
    - This allows multiple entries with the same Aadhaar in the current sheet
    - If found in the existing sheet, the Aadhaar type will be set to "Existing", otherwise "New"
+   - **Autofill Feature:** When an existing Aadhaar is detected, the app automatically fetches and fills in all form fields from the existing sheet
 
-5. Click **Save** (or press Ctrl+S / Cmd+S)
-6. Name your project (e.g., "Ujjawala KYC Handler")
+5. **Configure Column Indices for Autofill (IMPORTANT):**
+   - The `getAadhaarData` function is configured based on your actual sheet structure:
+     - Column A (index 0): Email Address - **IGNORED**
+     - Column B (index 1): Candidate Mobile → `mobileNumber`
+     - Column C (index 2): Candidate Name → `candidateName`
+     - Column D (index 3): Candidate Aadhaar → `aadhaarNumber` (matches EXISTING_AADHAAR_COLUMN_INDEX = 4)
+     - Column E (index 4): Relationship (WO- Guardian...) → `relationWithCandidate`
+     - Column F (index 5): Nominee Name → `nomineeName`
+     - Column G (index 6): Address → `villageLocality`
+     - Column H (index 7): Date of Birth → `dateOfBirth` (formatted as dd-mm-yyyy)
+   - **Note:** Fields not present in your sheet (rationCardNumber, nomineeDateOfBirth, nomineeAadhaarNumber) will be left empty and can be filled manually
+   - **Note:** Array indices are 0-based, so Column A = 0, Column B = 1, Column C = 2, etc.
+   - **Date Formatting:** The script automatically handles Date objects and converts them to dd-mm-yyyy format. String dates are validated to ensure they look like dates before being used.
+
+6. Click **Save** (or press Ctrl+S / Cmd+S)
+7. Name your project (e.g., "Ujjawala KYC Handler")
 
 ## Step 3: Deploy as Web App
 
