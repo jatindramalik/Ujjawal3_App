@@ -10,7 +10,9 @@ data class KycData(
     val nomineeName: String = "",
     val nomineeDateOfBirth: String = "",
     val nomineeAadhaarNumber: String = "",
-    val relationWithCandidate: String = ""
+    val relationWithCandidate: String = "",
+    val submittedBy: String = "",
+    val aadhaarType: String = "" // "New" or "Existing"
 )
 
 enum class RelationType(val displayName: String) {

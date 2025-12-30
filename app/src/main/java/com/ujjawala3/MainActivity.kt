@@ -13,9 +13,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ujjawala3.ui.screen.KycFormScreen
 import com.ujjawala3.ui.screen.LoginScreen
+import com.ujjawala3.ui.screen.RecordsScreen
 import com.ujjawala3.ui.theme.Ujjawala30Theme
 import com.ujjawala3.ui.viewmodel.KycViewModel
 import com.ujjawala3.ui.viewmodel.LoginViewModel
+import com.ujjawala3.ui.viewmodel.RecordsViewModel
+
+enum class Screen {
+    Form, Records
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,6 +35,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val loginViewModel: LoginViewModel = viewModel()
                     val kycViewModel: KycViewModel = viewModel()
+                    val recordsViewModel: RecordsViewModel = viewModel()
+                    
+                    var currentScreen by remember { mutableStateOf(Screen.Form) }
                     
                     // Check if user is already logged in
                     LaunchedEffect(Unit) {
@@ -38,10 +47,21 @@ class MainActivity : ComponentActivity() {
                     val isLoggedIn by loginViewModel.isLoggedIn.collectAsStateWithLifecycle()
                     
                     if (isLoggedIn) {
-                        KycFormScreen(
-                            viewModel = kycViewModel,
-                            loginViewModel = loginViewModel
-                        )
+                        when (currentScreen) {
+                            Screen.Form -> {
+                                KycFormScreen(
+                                    viewModel = kycViewModel,
+                                    loginViewModel = loginViewModel,
+                                    onNavigateToRecords = { currentScreen = Screen.Records }
+                                )
+                            }
+                            Screen.Records -> {
+                                RecordsScreen(
+                                    viewModel = recordsViewModel,
+                                    onNavigateBack = { currentScreen = Screen.Form }
+                                )
+                            }
+                        }
                     } else {
                         LoginScreen(
                             viewModel = loginViewModel,

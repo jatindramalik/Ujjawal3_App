@@ -18,6 +18,8 @@ This app submits KYC data to Google Sheets using Google Apps Script. Follow thes
    - Nominee Date of Birth
    - Nominee Aadhaar Number
    - Relation with Candidate
+   - Submitted By
+   - Aadhaar Type (NEW - Column L)
 
 ## Step 2: Create Google Apps Script
 
@@ -29,6 +31,9 @@ This app submits KYC data to Google Sheets using Google Apps Script. Follow thes
 // Configuration: Set the ID of your existing Aadhaar sheet
 // You can find this in the sheet URL: https://docs.google.com/spreadsheets/d/SHEET_ID_HERE/edit
 var EXISTING_AADHAAR_SHEET_ID = '1xd85s8Zx29nFUf59Jd47hOCKlNmgH4pQpJFtyMoQd60';
+// Set the name of the specific sheet tab to check (check the tab name at the bottom of the sheet)
+// If null, will use the first sheet
+var EXISTING_AADHAAR_SHEET_NAME = null; // e.g., 'Sheet1', 'Data', etc. - Update this with your actual sheet tab name
 var EXISTING_AADHAAR_COLUMN_INDEX = 4; // Column D in the existing sheet
 
 // Configuration for current sheet (where new KYC data is submitted)
@@ -63,83 +68,16 @@ function doPost(e) {
       return checkAadhaarExists(data.aadhaarNumber);
     }
     
-    // Otherwise, submit KYC data - but first check for duplicates
+    // Check if this is a records fetch request
+    if (data.action === 'getKycData') {
+      return getKycData();
+    }
+    
+    // Otherwise, submit KYC data
+    // Note: We allow duplicates in the current sheet, but check existing sheet for Aadhaar type
     var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
     
-    // Check if Aadhaar number already exists before saving (inline check)
-    var exists = false;
-    var foundIn = [];
-    
-    // Normalize the Aadhaar number for comparison (remove spaces, convert to string)
-    var searchAadhaar = String(data.aadhaarNumber).trim().replace(/\s+/g, '');
-    
-    // Check 1: Current sheet
-    try {
-      var currentLastRow = sheet.getLastRow();
-      if (currentLastRow >= 2) {
-        var currentAadhaarRange = sheet.getRange(2, CURRENT_SHEET_AADHAAR_COLUMN_INDEX, currentLastRow - 1, 1);
-        var currentAadhaarValues = currentAadhaarRange.getValues();
-        for (var i = 0; i < currentAadhaarValues.length; i++) {
-          // Convert to string and normalize for comparison
-          var cellValue = currentAadhaarValues[i][0];
-          if (cellValue != null && cellValue !== '') {
-            var cellAadhaar = String(cellValue).trim().replace(/\s+/g, '');
-            if (cellAadhaar === searchAadhaar) {
-              exists = true;
-              foundIn.push('current sheet');
-              break;
-            }
-          }
-        }
-      }
-    } catch (currentError) {
-      Logger.log('Error checking current sheet: ' + currentError.toString());
-    }
-    
-    // Check 2: Existing Aadhaar sheet
-    try {
-      var existingSheet = SpreadsheetApp.openById(EXISTING_AADHAAR_SHEET_ID).getActiveSheet();
-      var existingLastRow = existingSheet.getLastRow();
-      if (existingLastRow >= 2) {
-        var existingAadhaarRange = existingSheet.getRange(2, EXISTING_AADHAAR_COLUMN_INDEX, existingLastRow - 1, 1);
-        var existingAadhaarValues = existingAadhaarRange.getValues();
-        for (var j = 0; j < existingAadhaarValues.length; j++) {
-          // Convert to string and normalize for comparison
-          var cellValue = existingAadhaarValues[j][0];
-          if (cellValue != null && cellValue !== '') {
-            var cellAadhaar = String(cellValue).trim().replace(/\s+/g, '');
-            if (cellAadhaar === searchAadhaar) {
-              exists = true;
-              foundIn.push('existing sheet');
-              break;
-            }
-          }
-        }
-      }
-    } catch (existingError) {
-      Logger.log('Error checking existing sheet: ' + existingError.toString());
-    }
-    
-    // If duplicate found, return error
-    if (exists) {
-      var message = '';
-      if (foundIn.length === 2) {
-        message = 'This Aadhaar number is already registered in both sheets';
-      } else if (foundIn.includes('current sheet')) {
-        message = 'This Aadhaar number is already registered in the current sheet';
-      } else if (foundIn.includes('existing sheet')) {
-        message = 'This Aadhaar number is already registered in the existing sheet';
-      } else {
-        message = 'This Aadhaar number is already registered';
-      }
-      
-      return ContentService.createTextOutput(JSON.stringify({
-        'status': 'error',
-        'message': message
-      })).setMimeType(ContentService.MimeType.JSON);
-    }
-    
-    // No duplicate found - proceed with saving
+    // Proceed with saving (no duplicate check - allowing multiple entries in current sheet)
     var row = [
       data.candidateName,
       data.aadhaarNumber,
@@ -151,7 +89,8 @@ function doPost(e) {
       data.nomineeDateOfBirth,
       data.nomineeAadhaarNumber,
       data.relationWithCandidate,
-      data.submittedBy
+      data.submittedBy,
+      data.aadhaarType
     ];
     
     sheet.appendRow(row);
@@ -172,41 +111,31 @@ function doPost(e) {
 function checkAadhaarExists(aadhaarNumber) {
   try {
     var exists = false;
-    var foundIn = [];
     
     // Normalize the Aadhaar number for comparison (remove spaces, convert to string)
     var searchAadhaar = String(aadhaarNumber).trim().replace(/\s+/g, '');
     
-    // Check 1: Current sheet (where new KYC data is being submitted)
+    // Check only the existing Aadhaar sheet (not the current submission sheet)
+    // This checks ONLY the specified sheet tab in the existing Aadhaar spreadsheet
     try {
-      var currentSheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-      var currentLastRow = currentSheet.getLastRow();
-      
-      if (currentLastRow >= 2) {
-        var currentAadhaarRange = currentSheet.getRange(2, CURRENT_SHEET_AADHAAR_COLUMN_INDEX, currentLastRow - 1, 1);
-        var currentAadhaarValues = currentAadhaarRange.getValues();
-        
-        for (var i = 0; i < currentAadhaarValues.length; i++) {
-          // Convert to string and normalize for comparison
-          var cellValue = currentAadhaarValues[i][0];
-          if (cellValue != null && cellValue !== '') {
-            var cellAadhaar = String(cellValue).trim().replace(/\s+/g, '');
-            if (cellAadhaar === searchAadhaar) {
-              exists = true;
-              foundIn.push('current sheet');
-              break;
-            }
-          }
+      var existingSpreadsheet = SpreadsheetApp.openById(EXISTING_AADHAAR_SHEET_ID);
+      // Get the specific sheet tab by name if configured, otherwise use first sheet
+      var existingSheet = null;
+      if (EXISTING_AADHAAR_SHEET_NAME) {
+        existingSheet = existingSpreadsheet.getSheetByName(EXISTING_AADHAAR_SHEET_NAME);
+        if (!existingSheet) {
+          Logger.log('Sheet with name "' + EXISTING_AADHAAR_SHEET_NAME + '" not found. Using first sheet.');
+          existingSheet = existingSpreadsheet.getSheets()[0];
         }
+      } else {
+        // Use first sheet if name not specified
+        existingSheet = existingSpreadsheet.getSheets()[0];
       }
-    } catch (currentError) {
-      // If there's an error checking current sheet, continue to check existing sheet
-      Logger.log('Error checking current sheet: ' + currentError.toString());
-    }
-    
-    // Check 2: Existing Aadhaar sheet
-    try {
-      var existingSheet = SpreadsheetApp.openById(EXISTING_AADHAAR_SHEET_ID).getActiveSheet();
+      
+      if (!existingSheet) {
+        throw new Error('Could not access existing Aadhaar sheet');
+      }
+      
       var existingLastRow = existingSheet.getLastRow();
       
       if (existingLastRow >= 2) {
@@ -220,7 +149,6 @@ function checkAadhaarExists(aadhaarNumber) {
             var cellAadhaar = String(cellValue).trim().replace(/\s+/g, '');
             if (cellAadhaar === searchAadhaar) {
               exists = true;
-              foundIn.push('existing sheet');
               break;
             }
           }
@@ -232,18 +160,9 @@ function checkAadhaarExists(aadhaarNumber) {
     }
     
     // Prepare response message
-    var message = '';
-    if (exists) {
-      if (foundIn.length === 2) {
-        message = 'This Aadhaar number is already registered in both sheets';
-      } else if (foundIn.includes('current sheet')) {
-        message = 'This Aadhaar number is already registered in the current sheet';
-      } else if (foundIn.includes('existing sheet')) {
-        message = 'This Aadhaar number is already registered in the existing sheet';
-      }
-    } else {
-      message = 'Aadhaar number is available';
-    }
+    var message = exists 
+      ? 'This Aadhaar number exists in the existing sheet' 
+      : 'Aadhaar number is new (not found in existing sheet)';
     
     return ContentService.createTextOutput(JSON.stringify({
       'exists': exists,
@@ -261,43 +180,54 @@ function checkAadhaarExists(aadhaarNumber) {
 // Email validation function
 function validateEmail(email) {
   try {
-    // Normalize email (lowercase, trim)
     var searchEmail = String(email).toLowerCase().trim();
-    
-    // Open the authorized emails sheet
     var authSheet = SpreadsheetApp.openById(AUTHORIZED_EMAILS_SHEET_ID).getActiveSheet();
-    var lastRow = authSheet.getLastRow();
-    
-    if (lastRow < 1) {
-      return ContentService.createTextOutput(JSON.stringify({
-        'isAuthorized': false,
-        'message': 'No authorized emails found. Please contact administrator.'
-      })).setMimeType(ContentService.MimeType.JSON);
-    }
-    
-    // Get all authorized emails from the specified column
-    var emailRange = authSheet.getRange(1, AUTHORIZED_EMAILS_COLUMN_INDEX, lastRow, 1);
-    var emailValues = emailRange.getValues();
-    
-    // Check if the email exists in the list
-    var isAuthorized = false;
-    for (var i = 0; i < emailValues.length; i++) {
-      var cellEmail = String(emailValues[i][0]).toLowerCase().trim();
-      if (cellEmail === searchEmail && cellEmail !== '') {
-        isAuthorized = true;
-        break;
-      }
-    }
+    var values = authSheet.getRange(1, AUTHORIZED_EMAILS_COLUMN_INDEX, authSheet.getLastRow(), 1).getValues();
+    var isAuthorized = values.some(row => String(row[0]).toLowerCase().trim() === searchEmail);
     
     return ContentService.createTextOutput(JSON.stringify({
       'isAuthorized': isAuthorized,
-      'message': isAuthorized ? 'Email authorized' : 'Email not authorized. Please contact administrator.'
+      'message': isAuthorized ? 'Email authorized' : 'Email not authorized'
     })).setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({'isAuthorized': false, 'message': error.toString()})).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// Fetch all KYC records
+function getKycData() {
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    var data = sheet.getDataRange().getValues();
+    var records = [];
     
+    // Skip header row
+    for (var i = 1; i < data.length; i++) {
+      var row = data[i];
+      records.push({
+        candidateName: row[0],
+        aadhaarNumber: row[1],
+        dateOfBirth: row[2],
+        rationCardNumber: row[3],
+        villageLocality: row[4],
+        mobileNumber: row[5],
+        nomineeName: row[6],
+        nomineeDateOfBirth: row[7],
+        nomineeAadhaarNumber: row[8],
+        relationWithCandidate: row[9],
+        submittedBy: row[10],
+        aadhaarType: row[11]
+      });
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'success',
+      'records': records
+    })).setMimeType(ContentService.MimeType.JSON);
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({
-      'isAuthorized': false,
-      'message': 'Error validating email: ' + error.toString()
+      'status': 'error',
+      'message': error.toString()
     })).setMimeType(ContentService.MimeType.JSON);
   }
 }
@@ -325,13 +255,17 @@ function doOptions() {
    - Update `AUTHORIZED_EMAILS_SHEET_ID` in the script with your Sheet ID
    - Update `AUTHORIZED_EMAILS_COLUMN_INDEX` if your emails are in a different column
 
-2. **Set the Existing Aadhaar Sheet ID:**
+2. **Set the Existing Aadhaar Sheet ID and Sheet Tab Name:**
    - Open your existing Google Sheet that contains Aadhaar numbers
    - Copy the Sheet ID from the URL (the long string between `/d/` and `/edit`)
    - Replace the value in `EXISTING_AADHAAR_SHEET_ID` with your Sheet ID
    - Example: If your URL is `https://docs.google.com/spreadsheets/d/1ABC123XYZ/edit`, then `1ABC123XYZ` is your Sheet ID
+   - **IMPORTANT:** If your spreadsheet has multiple tabs, check the tab name at the bottom of the sheet (e.g., "Sheet1", "Data", "Aadhaar List")
+   - Update `EXISTING_AADHAAR_SHEET_NAME` with the exact tab name (case-sensitive)
+   - Example: `var EXISTING_AADHAAR_SHEET_NAME = 'Sheet1';`
+   - If you leave it as `null`, it will use the first sheet in the spreadsheet
 
-2. **Set the Aadhaar Column Indexes:**
+3. **Set the Aadhaar Column Indexes:**
    - **Existing Sheet Column:** Determine which column contains the Aadhaar numbers in your existing sheet
      - Column A = 1, Column B = 2, Column C = 3, Column D = 4, etc.
      - Update `EXISTING_AADHAAR_COLUMN_INDEX` accordingly
@@ -342,13 +276,14 @@ function doOptions() {
      - Update `CURRENT_SHEET_AADHAAR_COLUMN_INDEX` if your structure is different
      - Default is set to 2 (Column B)
 
-3. **How It Works:**
-   - The script checks **both sheets** when validating an Aadhaar number
-   - If found in either sheet, it will show that the Aadhaar number is already registered
-   - The message will indicate which sheet(s) contain the Aadhaar number
+4. **How It Works:**
+   - The script checks **ONLY the existing Aadhaar sheet** (the one specified by EXISTING_AADHAAR_SHEET_ID and EXISTING_AADHAAR_SHEET_NAME)
+   - It does **NOT** check the current submission sheet (where new KYC data is being saved)
+   - This allows multiple entries with the same Aadhaar in the current sheet
+   - If found in the existing sheet, the Aadhaar type will be set to "Existing", otherwise "New"
 
-4. Click **Save** (or press Ctrl+S / Cmd+S)
-5. Name your project (e.g., "Ujjawala KYC Handler")
+5. Click **Save** (or press Ctrl+S / Cmd+S)
+6. Name your project (e.g., "Ujjawala KYC Handler")
 
 ## Step 3: Deploy as Web App
 

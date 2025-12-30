@@ -1,6 +1,7 @@
 package com.ujjawala3.ui.screen
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.rememberDatePickerState
@@ -48,7 +50,8 @@ import java.util.*
 @Composable
 fun KycFormScreen(
     viewModel: KycViewModel,
-    loginViewModel: LoginViewModel? = null
+    loginViewModel: LoginViewModel? = null,
+    onNavigateToRecords: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val kycData by viewModel.kycData.collectAsStateWithLifecycle()
@@ -67,84 +70,92 @@ fun KycFormScreen(
 
     val dateFormatter = SimpleDateFormat("dd-MM-yyyy", Locale.getDefault())
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-    ) {
-        // Header Banner with Gradient
-        Box(
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Ujjwala 3.0", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = onNavigateToRecords) {
+                        Icon(
+                            imageVector = Icons.Filled.History,
+                            contentDescription = "Submission History"
+                        )
+                    }
+                    loginViewModel?.let { loginVM ->
+                        IconButton(onClick = { loginVM.logout(context) }) {
+                            Icon(
+                                imageVector = Icons.Filled.Logout,
+                                contentDescription = "Logout"
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = Color.White,
+                    actionIconContentColor = Color.White
+                )
+            )
+        }
+    ) { padding ->
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.tertiary
+                .fillMaxSize()
+                .padding(padding)
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+        ) {
+            // Header Banner with Gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.tertiary
+                            )
                         )
                     )
-                )
-                .padding(24.dp)
-        ) {
-            // Logout Button (top right)
-            loginViewModel?.let { loginVM ->
-                IconButton(
-                    onClick = { loginVM.logout(context) },
-                    modifier = Modifier.align(Alignment.TopEnd)
+                    .padding(24.dp)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Logout,
-                        contentDescription = "Logout",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        imageVector = Icons.Filled.AccountCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp),
+                        tint = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Field KYC Collection",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White.copy(alpha = 0.9f)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Swachh Indhan, Behtar Jeevan",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.8f),
+                        textAlign = TextAlign.Center
                     )
                 }
             }
-            
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AccountCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp),
-                    tint = Color.White
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Ujjwala 3.0",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Field KYC Collection",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Swachh Indhan, Behtar Jeevan",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.8f),
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
             // Description Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                    containerColor = Color(0xFFE8F5E9) // Light green background
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
@@ -157,7 +168,7 @@ fun KycFormScreen(
                     Icon(
                         imageVector = Icons.Filled.Info,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = Color(0xFF2E7D32), // Green color
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -264,6 +275,53 @@ fun KycFormScreen(
                                         MaterialTheme.colorScheme.primary
                                     }
                                 )
+                            }
+                        }
+                        
+                        // Aadhaar Type Selection (New/Existing)
+                        if (kycData.aadhaarNumber.length == 12 && 
+                            kycData.aadhaarNumber.all { it.isDigit() } && 
+                            aadhaarCheckStatus != null && 
+                            !isCheckingAadhaar) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, top = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(24.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable {
+                                        viewModel.updateAadhaarType("New")
+                                    }
+                                ) {
+                                    Checkbox(
+                                        checked = kycData.aadhaarType == "New",
+                                        onCheckedChange = { if (it) viewModel.updateAadhaarType("New") }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        "New Aadhaar", 
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable {
+                                        viewModel.updateAadhaarType("Existing")
+                                    }
+                                ) {
+                                    Checkbox(
+                                        checked = kycData.aadhaarType == "Existing",
+                                        onCheckedChange = { if (it) viewModel.updateAadhaarType("Existing") }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        "Existing Aadhaar", 
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
                             }
                         }
                     }
@@ -507,9 +565,7 @@ fun KycFormScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp),
-                    enabled = !isSubmitting && 
-                             !isCheckingAadhaar && 
-                             (aadhaarCheckStatus == null || !aadhaarCheckStatus!!.exists),
+                    enabled = !isSubmitting && !isCheckingAadhaar,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
@@ -559,6 +615,7 @@ fun KycFormScreen(
             onDismiss = { showNomineeDatePicker = false }
         )
     }
+}
 }
 
 @Composable

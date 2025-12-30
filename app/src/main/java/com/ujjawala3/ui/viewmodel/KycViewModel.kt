@@ -55,6 +55,7 @@ class KycViewModel : ViewModel() {
         if (number.length != 12 || !number.all { it.isDigit() }) {
             _aadhaarCheckStatus.value = null
             _isCheckingAadhaar.value = false
+            _kycData.value = _kycData.value.copy(aadhaarType = "")
             return
         }
 
@@ -73,8 +74,16 @@ class KycViewModel : ViewModel() {
                         "Aadhaar number is available"
                     }
                 )
+                
+                // Automatically set Aadhaar type based on validation result
+                val aadhaarType = if (exists) "Existing" else "New"
+                _kycData.value = _kycData.value.copy(aadhaarType = aadhaarType)
             }
         }
+    }
+
+    fun updateAadhaarType(type: String) {
+        _kycData.value = _kycData.value.copy(aadhaarType = type)
     }
 
     fun updateDateOfBirth(dob: String) {
@@ -122,11 +131,8 @@ class KycViewModel : ViewModel() {
             return "Please wait, Aadhaar number is being validated..."
         }
         
-        // Check if Aadhaar number already exists (duplicate)
-        val aadhaarStatus = _aadhaarCheckStatus.value
-        if (aadhaarStatus != null && aadhaarStatus.exists) {
-            return aadhaarStatus.message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
-        }
+        // Note: We allow submission for existing Aadhaar (will be marked as "Existing")
+        // Server-side validation will prevent duplicates in the current sheet
         
         if (data.dateOfBirth.isBlank()) return "Date of Birth is required"
         if (!isValidDateFormat(data.dateOfBirth)) {
@@ -180,22 +186,32 @@ class KycViewModel : ViewModel() {
                 
                 viewModelScope.launch {
                     sheetsService.checkAadhaarNumber(data.aadhaarNumber) { exists, message ->
-                        if (exists) {
-                            _isSubmitting.value = false
-                            _aadhaarCheckStatus.value = AadhaarCheckStatus(
-                                exists = true,
-                                message = message ?: "This Aadhaar number is already registered"
-                            )
-                            _submitMessage.value = message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
-                        } else {
-                            proceedWithSubmission(submittedBy)
-                        }
+                        // Set Aadhaar type based on validation result
+                        val aadhaarType = if (exists) "Existing" else "New"
+                        _kycData.value = _kycData.value.copy(aadhaarType = aadhaarType)
+                        _aadhaarCheckStatus.value = AadhaarCheckStatus(
+                            exists = exists,
+                            message = message ?: if (exists) {
+                                "This Aadhaar number is already registered"
+                            } else {
+                                "Aadhaar number is available"
+                            }
+                        )
+                        // Proceed with submission regardless of existence
+                        // Server-side validation will prevent duplicates in current sheet
+                        proceedWithSubmission(submittedBy)
                     }
                 }
                 return
-            } else if (currentStatus.exists) {
-                _submitMessage.value = currentStatus.message ?: "This Aadhaar number is already registered. Cannot submit duplicate entry."
-                return
+            } else {
+                // Ensure Aadhaar type is set based on current status
+                if (currentStatus != null) {
+                    val aadhaarType = if (currentStatus.exists) "Existing" else "New"
+                    _kycData.value = _kycData.value.copy(aadhaarType = aadhaarType)
+                } else {
+                    // Default to "New" if status is unknown
+                    _kycData.value = _kycData.value.copy(aadhaarType = "New")
+                }
             }
         }
 

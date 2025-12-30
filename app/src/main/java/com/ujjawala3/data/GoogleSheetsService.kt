@@ -44,6 +44,7 @@ class GoogleSheetsService(
             addProperty("nomineeAadhaarNumber", kycData.nomineeAadhaarNumber)
             addProperty("relationWithCandidate", kycData.relationWithCandidate)
             addProperty("submittedBy", submittedBy)
+            addProperty("aadhaarType", kycData.aadhaarType)
         }
 
         val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
@@ -301,6 +302,69 @@ class GoogleSheetsService(
                     } else {
                         Handler(Looper.getMainLooper()).post {
                             onResult(false, "Network error ${it.code}. Please check your connection.")
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fun fetchKycData(
+        onResult: (List<KycData>?, String?) -> Unit
+    ) {
+        if (scriptUrl.isEmpty()) {
+            onResult(null, "Script URL not configured")
+            return
+        }
+
+        val jsonObject = JsonObject().apply {
+            addProperty("action", "getKycData")
+        }
+
+        val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
+        val request = Request.Builder()
+            .url(scriptUrl)
+            .post(requestBody)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Handler(Looper.getMainLooper()).post {
+                    onResult(null, "Network error: ${e.message}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val responseBody = it.body?.string() ?: ""
+                    if (it.isSuccessful) {
+                        try {
+                            val jsonResponse = gson.fromJson(responseBody, JsonObject::class.java)
+                            val status = jsonResponse.get("status")?.asString
+                            if (status == "success") {
+                                val recordsJson = jsonResponse.getAsJsonArray("records")
+                                val records = recordsJson.map { element ->
+                                    gson.fromJson(element, KycData::class.java)
+                                }
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(records, null)
+                                }
+                            } else {
+                                val message = jsonResponse.get("message")?.asString
+                                Handler(Looper.getMainLooper()).post {
+                                    onResult(null, message ?: "Failed to fetch records")
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Handler(Looper.getMainLooper()).post {
+                                onResult(null, "Error parsing records: ${e.message}")
+                            }
+                        }
+                    } else {
+                        Handler(Looper.getMainLooper()).post {
+                            onResult(null, "Error ${it.code}: ${it.message}")
                         }
                     }
                 }
