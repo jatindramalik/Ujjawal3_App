@@ -74,6 +74,20 @@ dependencies {
     // DataStore
     implementation(libs.androidx.datastore.preferences)
     
+    // Chrome Custom Tabs for in-app browser
+    implementation("androidx.browser:browser:1.7.0")
+    
+    // CameraX for camera functionality
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
+    
+    // ML Kit for text recognition (OCR)
+    implementation(libs.mlkit.text.recognition)
+    // ML Kit Devanagari text recognition (for Odia language support)
+    implementation(libs.mlkit.text.recognition.devanagari)
+    
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

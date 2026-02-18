@@ -36,8 +36,14 @@ var EXISTING_AADHAAR_SHEET_ID = '1xd85s8Zx29nFUf59Jd47hOCKlNmgH4pQpJFtyMoQd60';
 var EXISTING_AADHAAR_SHEET_NAME = null; // e.g., 'Sheet1', 'Data', etc. - Update this with your actual sheet tab name
 var EXISTING_AADHAAR_COLUMN_INDEX = 4; // Column D in the existing sheet
 
-// Configuration for current sheet (where new KYC data is submitted)
+// Configuration for current sheet (where new KYC data is submitted and fetched for history)
+// IMPORTANT: Set the Sheet ID where KYC data is saved and fetched for history
+// You can find this in the sheet URL: https://docs.google.com/spreadsheets/d/SHEET_ID_HERE/edit
+var KYC_DATA_SHEET_ID = '1SIlsbjTz1kV9CdtkhpszpPLyA_QGDVId2zz7tctlYAs';
 var CURRENT_SHEET_AADHAAR_COLUMN_INDEX = 2; // Column B in the current sheet (based on row structure)
+// IMPORTANT: Set the name of the sheet tab where KYC data is saved/fetched
+// Check the tab name at the bottom of your Google Sheet and update this value
+var KYC_DATA_SHEET_NAME = 'Sheet1'; // e.g., 'Sheet1', 'KYC Data', etc. - If null, uses first sheet
 
 // Configuration: Email authorization sheet
 // Create a new Google Sheet with authorized email addresses in Column A
@@ -75,12 +81,29 @@ function doPost(e) {
     
     // Check if this is a records fetch request
     if (data.action === 'getKycData') {
-      return getKycData();
+      return getKycData(data.userEmail);
+    }
+    
+    // Check if this is an update KYC request (for editing existing records)
+    if (data.action === 'updateKyc' && data.rowIndex) {
+      return updateKycData(data);
+    }
+    
+    // Check if this is a delete KYC request
+    if (data.action === 'deleteKyc' && data.rowIndex) {
+      return deleteKycData(data.rowIndex);
     }
     
     // Otherwise, submit KYC data
     // Note: We allow duplicates in the current sheet, but check existing sheet for Aadhaar type
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    var spreadsheet = SpreadsheetApp.openById(KYC_DATA_SHEET_ID);
+    var sheet = KYC_DATA_SHEET_NAME 
+      ? spreadsheet.getSheetByName(KYC_DATA_SHEET_NAME) 
+      : spreadsheet.getSheets()[0];
+    
+    if (!sheet) {
+      sheet = spreadsheet.getSheets()[0]; // Fallback to first sheet
+    }
     
     // Proceed with saving (no duplicate check - allowing multiple entries in current sheet)
     var row = [
@@ -199,30 +222,61 @@ function validateEmail(email) {
   }
 }
 
-// Fetch all KYC records
-function getKycData() {
+// Fetch KYC records (optionally filtered by user email)
+function getKycData(userEmail) {
   try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+    var spreadsheet = SpreadsheetApp.openById(KYC_DATA_SHEET_ID);
+    // Use specific sheet by name if configured, otherwise use first sheet
+    // This ensures we always get the correct sheet, not just the "active" one
+    var sheet = KYC_DATA_SHEET_NAME 
+      ? spreadsheet.getSheetByName(KYC_DATA_SHEET_NAME) 
+      : spreadsheet.getSheets()[0];
+    
+    if (!sheet) {
+      sheet = spreadsheet.getSheets()[0]; // Fallback to first sheet
+    }
+    
     var data = sheet.getDataRange().getValues();
     var records = [];
     
-    // Skip header row
+    // Normalize user email for comparison (if provided)
+    var filterEmail = userEmail ? String(userEmail).toLowerCase().trim() : null;
+    
+    // Skip header row (i starts at 1, but row index in sheet is i+1 since sheets are 1-indexed)
     for (var i = 1; i < data.length; i++) {
       var row = data[i];
-      records.push({
-        candidateName: row[0],
-        aadhaarNumber: row[1],
-        dateOfBirth: row[2],
-        rationCardNumber: row[3],
-        villageLocality: row[4],
-        mobileNumber: row[5],
-        nomineeName: row[6],
-        nomineeDateOfBirth: row[7],
-        nomineeAadhaarNumber: row[8],
-        relationWithCandidate: row[9],
-        submittedBy: row[10],
-        aadhaarType: row[11]
-      });
+      // Only add records that have at least a candidate name (to skip empty rows)
+      if (row[0] && String(row[0]).trim() !== '') {
+        // Get the submittedBy value (Column K, index 10)
+        var submittedBy = String(row[10] || '').toLowerCase().trim();
+        
+        // If userEmail filter is provided, only include records submitted by that user
+        if (filterEmail && submittedBy !== filterEmail) {
+          continue; // Skip records not submitted by this user
+        }
+        
+        records.push({
+          rowIndex: i + 1,  // Actual row number in the sheet (1-indexed, so row 2 is first data row)
+          candidateName: String(row[0] || ''),
+          aadhaarNumber: String(row[1] || ''),
+          dateOfBirth: String(row[2] || ''),
+          rationCardNumber: String(row[3] || ''),
+          villageLocality: String(row[4] || ''),
+          mobileNumber: String(row[5] || ''),
+          nomineeName: String(row[6] || ''),
+          nomineeDateOfBirth: String(row[7] || ''),
+          nomineeAadhaarNumber: String(row[8] || ''),
+          relationWithCandidate: String(row[9] || ''),
+          submittedBy: String(row[10] || ''),
+          aadhaarType: String(row[11] || ''),
+          relationshipId: String(row[12] || ''),
+          skycFlag: String(row[13] || ''),
+          number: String(row[14] || ''),
+          svFlag: String(row[15] || ''),
+          installation: String(row[16] || ''),
+          remarks: String(row[17] || '')
+        });
+      }
     }
     
     return ContentService.createTextOutput(JSON.stringify({
@@ -354,6 +408,116 @@ function getAadhaarData(aadhaarNumber) {
   }
 }
 
+// Update existing KYC record (for edit functionality)
+function updateKycData(data) {
+  try {
+    var spreadsheet = SpreadsheetApp.openById(KYC_DATA_SHEET_ID);
+    var sheet = KYC_DATA_SHEET_NAME 
+      ? spreadsheet.getSheetByName(KYC_DATA_SHEET_NAME) 
+      : spreadsheet.getSheets()[0];
+    
+    if (!sheet) {
+      sheet = spreadsheet.getSheets()[0]; // Fallback to first sheet
+    }
+    
+    var rowIndex = parseInt(data.rowIndex);
+    
+    // Validate row index
+    if (isNaN(rowIndex) || rowIndex < 2) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'Invalid row index'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Check if row exists
+    var lastRow = sheet.getLastRow();
+    if (rowIndex > lastRow) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'Row not found'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Update the row with new data
+    var rowData = [
+      data.candidateName,
+      data.aadhaarNumber,
+      data.dateOfBirth,
+      data.rationCardNumber,
+      data.villageLocality,
+      data.mobileNumber,
+      data.nomineeName,
+      data.nomineeDateOfBirth,
+      data.nomineeAadhaarNumber,
+      data.relationWithCandidate,
+      data.submittedBy,
+      data.aadhaarType
+    ];
+    
+    // Update the row (columns A to L, which is 12 columns)
+    sheet.getRange(rowIndex, 1, 1, 12).setValues([rowData]);
+    
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'success',
+      'message': 'Data updated successfully'
+    })).setMimeType(ContentService.MimeType.JSON);
+    
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'error',
+      'message': 'Error updating data: ' + error.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// Delete KYC record (for delete functionality)
+function deleteKycData(rowIndex) {
+  try {
+    var spreadsheet = SpreadsheetApp.openById(KYC_DATA_SHEET_ID);
+    var sheet = KYC_DATA_SHEET_NAME 
+      ? spreadsheet.getSheetByName(KYC_DATA_SHEET_NAME) 
+      : spreadsheet.getSheets()[0];
+    
+    if (!sheet) {
+      sheet = spreadsheet.getSheets()[0]; // Fallback to first sheet
+    }
+    
+    var row = parseInt(rowIndex);
+    
+    // Validate row index
+    if (isNaN(row) || row < 2) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'Invalid row index'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Check if row exists
+    var lastRow = sheet.getLastRow();
+    if (row > lastRow) {
+      return ContentService.createTextOutput(JSON.stringify({
+        'status': 'error',
+        'message': 'Row not found'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    // Delete the row
+    sheet.deleteRow(row);
+    
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'success',
+      'message': 'Record deleted successfully'
+    })).setMimeType(ContentService.MimeType.JSON);
+    
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({
+      'status': 'error',
+      'message': 'Error deleting data: ' + error.toString()
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
 // Optional: Handle OPTIONS request for CORS preflight
 function doOptions() {
   return ContentService.createTextOutput('')
@@ -398,14 +562,25 @@ function doOptions() {
      - Update `CURRENT_SHEET_AADHAAR_COLUMN_INDEX` if your structure is different
      - Default is set to 2 (Column B)
 
-4. **How It Works:**
+4. **Set the KYC Data Sheet Name (IMPORTANT for History feature):**
+   - The `KYC_DATA_SHEET_NAME` variable controls which sheet tab is used for:
+     - Saving new KYC submissions
+     - Fetching records for the "Submission History" screen
+   - Check the tab name at the bottom of your KYC spreadsheet (e.g., "Sheet1", "KYC Data")
+   - Update `KYC_DATA_SHEET_NAME` with the exact tab name (case-sensitive)
+   - Example: `var KYC_DATA_SHEET_NAME = 'Sheet1';`
+   - If you leave it as `null`, it will use the first sheet in the spreadsheet
+
+5. **How It Works:**
    - The script checks **ONLY the existing Aadhaar sheet** (the one specified by EXISTING_AADHAAR_SHEET_ID and EXISTING_AADHAAR_SHEET_NAME)
    - It does **NOT** check the current submission sheet (where new KYC data is being saved)
    - This allows multiple entries with the same Aadhaar in the current sheet
    - If found in the existing sheet, the Aadhaar type will be set to "Existing", otherwise "New"
    - **Autofill Feature:** When an existing Aadhaar is detected, the app automatically fetches and fills in all form fields from the existing sheet
+   - **History Feature:** The app fetches all records from the KYC data sheet specified by `KYC_DATA_SHEET_NAME`
+   - **Edit Feature:** Users can edit existing records from the Submission History screen. The edit button on each card loads the record into the form for editing.
 
-5. **Configure Column Indices for Autofill (IMPORTANT):**
+6. **Configure Column Indices for Autofill (IMPORTANT):**
    - The `getAadhaarData` function is configured based on your actual sheet structure:
      - Column A (index 0): Email Address - **IGNORED**
      - Column B (index 1): Candidate Mobile → `mobileNumber`
@@ -419,8 +594,8 @@ function doOptions() {
    - **Note:** Array indices are 0-based, so Column A = 0, Column B = 1, Column C = 2, etc.
    - **Date Formatting:** The script automatically handles Date objects and converts them to dd-mm-yyyy format. String dates are validated to ensure they look like dates before being used.
 
-6. Click **Save** (or press Ctrl+S / Cmd+S)
-7. Name your project (e.g., "Ujjawala KYC Handler")
+7. Click **Save** (or press Ctrl+S / Cmd+S)
+8. Name your project (e.g., "Ujjawala KYC Handler")
 
 ## Step 3: Deploy as Web App
 

@@ -8,10 +8,68 @@ import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 class GoogleSheetsService(
     private val scriptUrl: String = "" // Will be set by user
 ) {
+    
+    // Date formats to try when parsing dates from Google Sheets
+    private val inputDateFormats = listOf(
+        SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z", Locale.ENGLISH),  // "Sat Jan 08 2000 00:00:00 GMT+0530"
+        SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss z", Locale.ENGLISH),       // "Sat Jan 08 2000 00:00:00 IST"
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ENGLISH),     // ISO format
+        SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH),                        // "2000-01-08"
+        SimpleDateFormat("dd/MM/yyyy", Locale.ENGLISH),                        // "08/01/2000"
+        SimpleDateFormat("MM/dd/yyyy", Locale.ENGLISH),                        // "01/08/2000"
+        SimpleDateFormat("dd-MM-yyyy", Locale.ENGLISH)                         // Already correct format
+    )
+    
+    private val outputDateFormat = SimpleDateFormat("dd-MM-yyyy", Locale.ENGLISH)
+    
+    /**
+     * Normalizes various date string formats to dd-MM-yyyy format.
+     * Handles JavaScript Date.toString() format like "Sat Jan 08 2000 00:00:00 GMT+0530"
+     */
+    private fun normalizeDateFormat(dateString: String?): String {
+        if (dateString.isNullOrBlank()) return ""
+        
+        // If already in correct format (dd-MM-yyyy), return as is
+        if (dateString.matches(Regex("\\d{2}-\\d{2}-\\d{4}"))) {
+            return dateString
+        }
+        
+        // Handle JavaScript Date string with timezone like "Sat Jan 08 2000 00:00:00 GMT+0530 (India Standard Time)"
+        // Remove any parenthetical timezone name at the end
+        val cleanedDate = dateString.replace(Regex("\\s*\\([^)]*\\)\\s*$"), "").trim()
+        
+        for (format in inputDateFormats) {
+            try {
+                format.isLenient = false
+                val date = format.parse(cleanedDate)
+                if (date != null) {
+                    return outputDateFormat.format(date)
+                }
+            } catch (e: Exception) {
+                // Try next format
+            }
+        }
+        
+        // If no format matched, return original (will fail validation later)
+        return dateString
+    }
+    
+    /**
+     * Normalizes date fields in a KycData object
+     */
+    private fun normalizeKycDataDates(kycData: KycData): KycData {
+        return kycData.copy(
+            dateOfBirth = normalizeDateFormat(kycData.dateOfBirth),
+            nomineeDateOfBirth = normalizeDateFormat(kycData.nomineeDateOfBirth)
+        )
+    }
+    
     // Configure OkHttpClient to follow redirects and handle Google Apps Script properly
     private val client = OkHttpClient.Builder()
         .followRedirects(true)
@@ -310,6 +368,7 @@ class GoogleSheetsService(
     }
 
     fun fetchKycData(
+        userEmail: String? = null,
         onResult: (List<KycData>?, String?) -> Unit
     ) {
         if (scriptUrl.isEmpty()) {
@@ -319,6 +378,9 @@ class GoogleSheetsService(
 
         val jsonObject = JsonObject().apply {
             addProperty("action", "getKycData")
+            if (!userEmail.isNullOrBlank()) {
+                addProperty("userEmail", userEmail)
+            }
         }
 
         val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
@@ -346,7 +408,10 @@ class GoogleSheetsService(
                             if (status == "success") {
                                 val recordsJson = jsonResponse.getAsJsonArray("records")
                                 val records = recordsJson.map { element ->
-                                    gson.fromJson(element, KycData::class.java)
+                                    val record = gson.fromJson(element, KycData::class.java)
+                                    // rowIndex is now provided by the server (actual row number in sheet)
+                                    // Normalize date formats from Google Sheets
+                                    normalizeKycDataDates(record)
                                 }
                                 Handler(Looper.getMainLooper()).post {
                                     onResult(records, null)
@@ -365,6 +430,175 @@ class GoogleSheetsService(
                     } else {
                         Handler(Looper.getMainLooper()).post {
                             onResult(null, "Error ${it.code}: ${it.message}")
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fun updateKycData(
+        kycData: KycData,
+        submittedBy: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (scriptUrl.isEmpty()) {
+            onError("Google Sheets script URL not configured")
+            return
+        }
+
+        if (kycData.rowIndex < 0) {
+            onError("Invalid row index for update")
+            return
+        }
+
+        val jsonObject = JsonObject().apply {
+            addProperty("action", "updateKyc")
+            addProperty("rowIndex", kycData.rowIndex)
+            addProperty("candidateName", kycData.candidateName)
+            addProperty("aadhaarNumber", kycData.aadhaarNumber)
+            addProperty("dateOfBirth", kycData.dateOfBirth)
+            addProperty("rationCardNumber", kycData.rationCardNumber)
+            addProperty("villageLocality", kycData.villageLocality)
+            addProperty("mobileNumber", kycData.mobileNumber)
+            addProperty("nomineeName", kycData.nomineeName)
+            addProperty("nomineeDateOfBirth", kycData.nomineeDateOfBirth)
+            addProperty("nomineeAadhaarNumber", kycData.nomineeAadhaarNumber)
+            addProperty("relationWithCandidate", kycData.relationWithCandidate)
+            addProperty("submittedBy", submittedBy)
+            addProperty("aadhaarType", kycData.aadhaarType)
+        }
+
+        val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
+        
+        val request = Request.Builder()
+            .url(scriptUrl)
+            .post(requestBody)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Handler(Looper.getMainLooper()).post {
+                    onError("Network error: ${e.message}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val responseBody = it.body?.string() ?: ""
+                    
+                    when {
+                        it.isSuccessful -> {
+                            try {
+                                val jsonResponse = gson.fromJson(responseBody, JsonObject::class.java)
+                                val status = jsonResponse.get("status")?.asString
+                                val message = jsonResponse.get("message")?.asString
+                                
+                                if (status != null && status.equals("success", ignoreCase = true)) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        onSuccess()
+                                    }
+                                } else {
+                                    Handler(Looper.getMainLooper()).post {
+                                        onError(message ?: "Error updating data")
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Handler(Looper.getMainLooper()).post {
+                                    onError("Unable to parse server response")
+                                }
+                            }
+                        }
+                        else -> {
+                            val errorMsg = if (responseBody.isNotEmpty()) {
+                                "Error ${it.code}: $responseBody"
+                            } else {
+                                "Error ${it.code}: ${it.message}"
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                onError(errorMsg)
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    fun deleteKycData(
+        rowIndex: Int,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (scriptUrl.isEmpty()) {
+            onError("Google Sheets script URL not configured")
+            return
+        }
+
+        if (rowIndex < 2) {
+            onError("Invalid row index for deletion")
+            return
+        }
+
+        val jsonObject = JsonObject().apply {
+            addProperty("action", "deleteKyc")
+            addProperty("rowIndex", rowIndex)
+        }
+
+        val requestBody = gson.toJson(jsonObject).toRequestBody(JSON)
+        
+        val request = Request.Builder()
+            .url(scriptUrl)
+            .post(requestBody)
+            .addHeader("Content-Type", "application/json")
+            .addHeader("Accept", "application/json")
+            .build()
+
+        client.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                Handler(Looper.getMainLooper()).post {
+                    onError("Network error: ${e.message}")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    val responseBody = it.body?.string() ?: ""
+                    
+                    when {
+                        it.isSuccessful -> {
+                            try {
+                                val jsonResponse = gson.fromJson(responseBody, JsonObject::class.java)
+                                val status = jsonResponse.get("status")?.asString
+                                val message = jsonResponse.get("message")?.asString
+                                
+                                if (status != null && status.equals("success", ignoreCase = true)) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        onSuccess()
+                                    }
+                                } else {
+                                    Handler(Looper.getMainLooper()).post {
+                                        onError(message ?: "Error deleting data")
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                Handler(Looper.getMainLooper()).post {
+                                    onError("Unable to parse server response")
+                                }
+                            }
+                        }
+                        else -> {
+                            val errorMsg = if (responseBody.isNotEmpty()) {
+                                "Error ${it.code}: $responseBody"
+                            } else {
+                                "Error ${it.code}: ${it.message}"
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                onError(errorMsg)
+                            }
                         }
                     }
                 }
@@ -419,9 +653,11 @@ class GoogleSheetsService(
                             if (status == "success") {
                                 val dataObject = jsonResponse.getAsJsonObject("data")
                                 val fetchedData = gson.fromJson(dataObject, KycData::class.java)
+                                // Normalize date formats from Google Sheets
+                                val normalizedData = normalizeKycDataDates(fetchedData)
                                 
                                 Handler(Looper.getMainLooper()).post {
-                                    onResult(fetchedData, null)
+                                    onResult(normalizedData, null)
                                 }
                             } else {
                                 val message = jsonResponse.get("message")?.asString ?: "Failed to fetch data"

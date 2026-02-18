@@ -4,6 +4,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ujjawala3.data.AadhaarCheckStatus
+import com.ujjawala3.data.AadhaarScanResult
+import com.ujjawala3.data.AadhaarScanTarget
+import com.ujjawala3.data.Constants
 import com.ujjawala3.data.GoogleSheetsService
 import com.ujjawala3.data.KycData
 import kotlinx.coroutines.Job
@@ -30,15 +33,47 @@ class KycViewModel : ViewModel() {
     private val _isCheckingAadhaar = MutableStateFlow(false)
     val isCheckingAadhaar: StateFlow<Boolean> = _isCheckingAadhaar.asStateFlow()
 
+    // Date of Birth validation state
+    private val _dobValidationError = MutableStateFlow<String?>(null)
+    val dobValidationError: StateFlow<String?> = _dobValidationError.asStateFlow()
+
+    // Edit mode state
+    private val _isEditMode = MutableStateFlow(false)
+    val isEditMode: StateFlow<Boolean> = _isEditMode.asStateFlow()
+    
+    private var originalAadhaarNumber: String = "" // Store original Aadhaar for edit mode
+
     private var aadhaarCheckJob: Job? = null
 
-    // TODO: Replace with your Google Apps Script URL
     private val sheetsService = GoogleSheetsService(
-        scriptUrl = "https://script.google.com/macros/s/AKfycbx4Bz6n552aQ18K6mm5g1YkZMir3ULmZREbEi2ZM6Tp_uf_iTjHVdSWwON2CSSQGSh9/exec"
+        scriptUrl = Constants.GOOGLE_SCRIPT_URL
     )
+    
+    // Load record for editing
+    fun loadRecordForEdit(record: KycData) {
+        _isEditMode.value = true
+        originalAadhaarNumber = record.aadhaarNumber
+        _kycData.value = record
+        _submitMessage.value = null
+        _dobValidationError.value = null
+        // Set Aadhaar status as existing since we're editing
+        _aadhaarCheckStatus.value = AadhaarCheckStatus(
+            exists = true,
+            message = "Editing existing record"
+        )
+    }
+    
+    // Cancel edit mode
+    fun cancelEdit() {
+        _isEditMode.value = false
+        originalAadhaarNumber = ""
+        clearForm()
+    }
 
     fun updateCandidateName(name: String) {
-        _kycData.value = _kycData.value.copy(candidateName = name)
+        // Only allow letters and spaces
+        val filteredName = name.filter { it.isLetter() || it.isWhitespace() }
+        _kycData.value = _kycData.value.copy(candidateName = filteredName)
     }
 
     fun updateAadhaarNumber(number: String) {
@@ -57,6 +92,15 @@ class KycViewModel : ViewModel() {
             _aadhaarCheckStatus.value = null
             _isCheckingAadhaar.value = false
             _kycData.value = _kycData.value.copy(aadhaarType = "")
+            return
+        }
+
+        // In edit mode, skip duplicate check if Aadhaar number hasn't changed
+        if (_isEditMode.value && number == originalAadhaarNumber) {
+            _aadhaarCheckStatus.value = AadhaarCheckStatus(
+                exists = true,
+                message = "Editing existing record"
+            )
             return
         }
 
@@ -80,8 +124,8 @@ class KycViewModel : ViewModel() {
                 val aadhaarType = if (exists) "Existing" else "New"
                 _kycData.value = _kycData.value.copy(aadhaarType = aadhaarType)
                 
-                // If Aadhaar exists, fetch and autofill the data
-                if (exists) {
+                // If Aadhaar exists and not in edit mode, fetch and autofill the data
+                if (exists && !_isEditMode.value) {
                     fetchAndAutofillAadhaarData(number)
                 }
             }
@@ -114,22 +158,41 @@ class KycViewModel : ViewModel() {
 
     fun updateDateOfBirth(dob: String) {
         _kycData.value = _kycData.value.copy(dateOfBirth = dob)
+        
+        // Real-time validation
+        if (dob.isBlank()) {
+            _dobValidationError.value = null
+        } else if (!isValidDateFormat(dob)) {
+            _dobValidationError.value = "Date must be in dd-mm-yyyy format"
+        } else if (!isAtLeast18YearsOld(dob)) {
+            _dobValidationError.value = "Candidate must be at least 18 years old (as of 26-10-2023)"
+        } else {
+            _dobValidationError.value = null
+        }
     }
 
     fun updateRationCardNumber(number: String) {
-        _kycData.value = _kycData.value.copy(rationCardNumber = number)
+        // Only allow digits and limit to 11 characters
+        val filteredNumber = number.filter { it.isDigit() }.take(11)
+        _kycData.value = _kycData.value.copy(rationCardNumber = filteredNumber)
     }
 
     fun updateVillageLocality(village: String) {
-        _kycData.value = _kycData.value.copy(villageLocality = village)
+        // Only allow letters and spaces
+        val filteredVillage = village.filter { it.isLetter() || it.isWhitespace() }
+        _kycData.value = _kycData.value.copy(villageLocality = filteredVillage)
     }
 
     fun updateMobileNumber(number: String) {
-        _kycData.value = _kycData.value.copy(mobileNumber = number)
+        // Only allow digits and limit to 10 characters
+        val filteredNumber = number.filter { it.isDigit() }.take(10)
+        _kycData.value = _kycData.value.copy(mobileNumber = filteredNumber)
     }
 
     fun updateNomineeName(name: String) {
-        _kycData.value = _kycData.value.copy(nomineeName = name)
+        // Only allow letters and spaces
+        val filteredName = name.filter { it.isLetter() || it.isWhitespace() }
+        _kycData.value = _kycData.value.copy(nomineeName = filteredName)
     }
 
     fun updateNomineeDateOfBirth(dob: String) {
@@ -164,6 +227,12 @@ class KycViewModel : ViewModel() {
         if (!isValidDateFormat(data.dateOfBirth)) {
             return "Date of Birth must be in dd-mm-yyyy format"
         }
+        if (!isAtLeast18YearsOld(data.dateOfBirth)) {
+            return "Candidate must be at least 18 years old (as of 26-10-2023)"
+        }
+        if (data.rationCardNumber.isNotBlank() && (data.rationCardNumber.length != 11 || !data.rationCardNumber.all { it.isDigit() })) {
+            return "Ration Card Number must be 11 digits"
+        }
         if (data.villageLocality.isBlank()) return "Village/Locality is required"
         if (data.mobileNumber.length != 10 || !data.mobileNumber.all { it.isDigit() }) {
             return "Mobile Number must be 10 digits"
@@ -189,6 +258,34 @@ class KycViewModel : ViewModel() {
             val month = parts[1].toInt()
             val year = parts[2].toInt()
             day in 1..31 && month in 1..12 && year > 1900 && year < 2100
+        } catch (e: Exception) {
+            false
+        }
+    }
+    
+    // Check if candidate is at least 18 years old as of 26-10-2023
+    private fun isAtLeast18YearsOld(dateOfBirth: String): Boolean {
+        return try {
+            val parts = dateOfBirth.split("-")
+            if (parts.size != 3) return false
+            val day = parts[0].toInt()
+            val month = parts[1].toInt()
+            val year = parts[2].toInt()
+            
+            // Reference date: 26-10-2023
+            val refDay = 26
+            val refMonth = 10
+            val refYear = 2023
+            
+            // Calculate age
+            var age = refYear - year
+            
+            // Adjust if birthday hasn't occurred yet in the reference year
+            if (month > refMonth || (month == refMonth && day > refDay)) {
+                age--
+            }
+            
+            age >= 18
         } catch (e: Exception) {
             false
         }
@@ -249,21 +346,43 @@ class KycViewModel : ViewModel() {
         _submitMessage.value = null
 
         viewModelScope.launch {
-            sheetsService.submitKycData(
-                kycData = _kycData.value,
-                submittedBy = submittedBy,
-                onSuccess = {
-                    _isSubmitting.value = false
-                    _submitMessage.value = "KYC data submitted successfully!"
-                    // Reset form after successful submission
-                    _kycData.value = KycData()
-                    _aadhaarCheckStatus.value = null
-                },
-                onError = { errorMessage ->
-                    _isSubmitting.value = false
-                    _submitMessage.value = "Error: $errorMessage"
-                }
-            )
+            if (_isEditMode.value) {
+                // Update existing record
+                sheetsService.updateKycData(
+                    kycData = _kycData.value,
+                    submittedBy = submittedBy,
+                    onSuccess = {
+                        _isSubmitting.value = false
+                        _submitMessage.value = "KYC data updated successfully!"
+                        // Reset form and edit mode after successful update
+                        _isEditMode.value = false
+                        originalAadhaarNumber = ""
+                        _kycData.value = KycData()
+                        _aadhaarCheckStatus.value = null
+                    },
+                    onError = { errorMessage ->
+                        _isSubmitting.value = false
+                        _submitMessage.value = "Error: $errorMessage"
+                    }
+                )
+            } else {
+                // Submit new record
+                sheetsService.submitKycData(
+                    kycData = _kycData.value,
+                    submittedBy = submittedBy,
+                    onSuccess = {
+                        _isSubmitting.value = false
+                        _submitMessage.value = "KYC data submitted successfully!"
+                        // Reset form after successful submission
+                        _kycData.value = KycData()
+                        _aadhaarCheckStatus.value = null
+                    },
+                    onError = { errorMessage ->
+                        _isSubmitting.value = false
+                        _submitMessage.value = "Error: $errorMessage"
+                    }
+                )
+            }
         }
     }
 
@@ -277,6 +396,94 @@ class KycViewModel : ViewModel() {
         _submitMessage.value = null
         _aadhaarCheckStatus.value = null
         _isCheckingAadhaar.value = false
+        _dobValidationError.value = null
+        _isEditMode.value = false
+        originalAadhaarNumber = ""
+    }
+    
+    // ========== Aadhaar Scan Integration ==========
+    
+    /**
+     * Handle scan result for candidate Aadhaar
+     */
+    fun updateCandidateFromAadhaarScan(scanResult: AadhaarScanResult) {
+        Log.d("KycViewModel", "Processing candidate scan result: aadhaar=${scanResult.aadhaarNumber}, qrData=${scanResult.qrData}")
+        
+        // First update QR data fields if available
+        scanResult.qrData?.let { qr ->
+            val currentData = _kycData.value
+            _kycData.value = currentData.copy(
+                candidateName = qr.name.ifBlank { currentData.candidateName },
+                dateOfBirth = qr.getFormattedDob().ifBlank { currentData.dateOfBirth },
+                villageLocality = qr.getFullAddress().ifBlank { currentData.villageLocality }
+            )
+            Log.d("KycViewModel", "Updated from QR: name=${qr.name}, dob=${qr.getFormattedDob()}, address=${qr.getFullAddress()}")
+            
+            // Validate DOB if we got one from QR
+            if (qr.getFormattedDob().isNotBlank()) {
+                updateDateOfBirth(qr.getFormattedDob())
+            }
+        }
+        
+        // Then update Aadhaar number (this triggers duplicate check and may update the state again)
+        if (scanResult.aadhaarNumber.isNotBlank()) {
+            Log.d("KycViewModel", "Updating Aadhaar number: ${scanResult.aadhaarNumber}")
+            updateAadhaarNumber(scanResult.aadhaarNumber)
+        }
+        
+        _submitMessage.value = if (scanResult.qrData != null) {
+            "Candidate details auto-filled from Aadhaar scan"
+        } else if (scanResult.aadhaarNumber.isNotBlank()) {
+            "Candidate Aadhaar number captured"
+        } else {
+            "No data extracted from scan"
+        }
+    }
+    
+    /**
+     * Handle scan result for nominee Aadhaar
+     */
+    fun updateNomineeFromAadhaarScan(scanResult: AadhaarScanResult) {
+        Log.d("KycViewModel", "Processing nominee scan result: aadhaar=${scanResult.aadhaarNumber}, qrData=${scanResult.qrData}")
+        
+        val currentData = _kycData.value
+        
+        // Build updated data with all fields
+        var updatedData = currentData.copy(
+            nomineeAadhaarNumber = scanResult.aadhaarNumber.ifBlank { currentData.nomineeAadhaarNumber }
+        )
+        
+        // Update other nominee fields from QR data if available
+        scanResult.qrData?.let { qr ->
+            updatedData = updatedData.copy(
+                nomineeName = qr.name.ifBlank { currentData.nomineeName },
+                nomineeDateOfBirth = qr.getFormattedDob().ifBlank { currentData.nomineeDateOfBirth },
+                // Try to auto-detect relation from QR's careOf field
+                relationWithCandidate = qr.getRelationType() ?: currentData.relationWithCandidate
+            )
+            Log.d("KycViewModel", "Updated nominee from QR: name=${qr.name}, dob=${qr.getFormattedDob()}, relation=${qr.getRelationType()}")
+        }
+        
+        _kycData.value = updatedData
+        Log.d("KycViewModel", "Final nominee data: name=${updatedData.nomineeName}, aadhaar=${updatedData.nomineeAadhaarNumber}")
+        
+        _submitMessage.value = if (scanResult.qrData != null) {
+            "Nominee details auto-filled from Aadhaar scan"
+        } else if (scanResult.aadhaarNumber.isNotBlank()) {
+            "Nominee Aadhaar number captured"
+        } else {
+            "No data extracted from scan"
+        }
+    }
+    
+    /**
+     * Process scan result based on target
+     */
+    fun processScanResult(scanTarget: AadhaarScanTarget, scanResult: AadhaarScanResult) {
+        when (scanTarget) {
+            AadhaarScanTarget.CANDIDATE -> updateCandidateFromAadhaarScan(scanResult)
+            AadhaarScanTarget.NOMINEE -> updateNomineeFromAadhaarScan(scanResult)
+        }
     }
 }
 
