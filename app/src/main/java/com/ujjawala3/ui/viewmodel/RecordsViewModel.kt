@@ -14,9 +14,21 @@ sealed class RecordsState {
     data class Error(val message: String) : RecordsState()
 }
 
+enum class SearchType {
+    NAME, AADHAAR
+}
+
 class RecordsViewModel : ViewModel() {
     private val _uiState = MutableStateFlow<RecordsState>(RecordsState.Loading)
     val uiState: StateFlow<RecordsState> = _uiState.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchType = MutableStateFlow(SearchType.NAME)
+    val searchType: StateFlow<SearchType> = _searchType.asStateFlow()
+
+    private var allRecords: List<KycData> = emptyList()
 
     private val sheetsService = GoogleSheetsService(
         scriptUrl = Constants.GOOGLE_SCRIPT_URL
@@ -28,11 +40,38 @@ class RecordsViewModel : ViewModel() {
         currentUserEmail = email
     }
 
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        filterRecords()
+    }
+
+    fun updateSearchType(type: SearchType) {
+        _searchType.value = type
+        filterRecords()
+    }
+
+    private fun filterRecords() {
+        val query = _searchQuery.value.trim().lowercase()
+        if (query.isEmpty()) {
+            _uiState.value = RecordsState.Success(allRecords)
+            return
+        }
+
+        val filtered = allRecords.filter { record ->
+            when (_searchType.value) {
+                SearchType.NAME -> record.candidateName.lowercase().contains(query)
+                SearchType.AADHAAR -> record.aadhaarNumber.contains(query)
+            }
+        }
+        _uiState.value = RecordsState.Success(filtered)
+    }
+
     fun fetchRecords() {
         _uiState.value = RecordsState.Loading
         sheetsService.fetchKycData(userEmail = currentUserEmail) { records, error ->
             if (records != null) {
-                _uiState.value = RecordsState.Success(records)
+                allRecords = records
+                filterRecords()
             } else {
                 _uiState.value = RecordsState.Error(error ?: "Unknown error occurred")
             }

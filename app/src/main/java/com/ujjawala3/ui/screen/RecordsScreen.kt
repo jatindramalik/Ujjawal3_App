@@ -5,14 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Engineering
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -31,11 +34,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ujjawala3.data.KycData
 import com.ujjawala3.ui.viewmodel.RecordsState
 import com.ujjawala3.ui.viewmodel.RecordsViewModel
+import com.ujjawala3.ui.viewmodel.SearchType
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +51,8 @@ fun RecordsScreen(
     onEditRecord: (KycData) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchType by viewModel.searchType.collectAsStateWithLifecycle()
     var showDeleteDialog by remember { mutableStateOf(false) }
     var recordToDelete by remember { mutableStateOf<KycData?>(null) }
 
@@ -108,43 +116,179 @@ fun RecordsScreen(
             )
         }
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            when (val state = uiState) {
-                is RecordsState.Loading -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                }
-                is RecordsState.Success -> {
-                    if (state.records.isEmpty()) {
-                        EmptyRecordsView()
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(state.records.reversed()) { record ->
-                                RecordItem(
-                                    record = record,
-                                    onEditClick = { onEditRecord(record) },
-                                    onDeleteClick = {
-                                        recordToDelete = record
-                                        showDeleteDialog = true
-                                    }
-                                )
+            // Search Section
+            SearchSection(
+                searchQuery = searchQuery,
+                searchType = searchType,
+                onQueryChange = { viewModel.updateSearchQuery(it) },
+                onSearchTypeChange = { viewModel.updateSearchType(it) }
+            )
+
+            // Content
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (val state = uiState) {
+                    is RecordsState.Loading -> {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    }
+                    is RecordsState.Success -> {
+                        if (state.records.isEmpty()) {
+                            if (searchQuery.isNotEmpty()) {
+                                NoSearchResultsView(searchQuery, searchType)
+                            } else {
+                                EmptyRecordsView()
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(state.records.reversed()) { record ->
+                                    RecordItem(
+                                        record = record,
+                                        onEditClick = { onEditRecord(record) },
+                                        onDeleteClick = {
+                                            recordToDelete = record
+                                            showDeleteDialog = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                is RecordsState.Error -> {
-                    ErrorView(state.message) { viewModel.fetchRecords() }
+                    is RecordsState.Error -> {
+                        ErrorView(state.message) { viewModel.fetchRecords() }
+                    }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchSection(
+    searchQuery: String,
+    searchType: SearchType,
+    onQueryChange: (String) -> Unit,
+    onSearchTypeChange: (SearchType) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        // Search Type Toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = searchType == SearchType.NAME,
+                onClick = { onSearchTypeChange(SearchType.NAME) },
+                label = { Text("By Name") },
+                leadingIcon = {
+                    if (searchType == SearchType.NAME) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+            FilterChip(
+                selected = searchType == SearchType.AADHAAR,
+                onClick = { onSearchTypeChange(SearchType.AADHAAR) },
+                label = { Text("By Aadhaar") },
+                leadingIcon = {
+                    if (searchType == SearchType.AADHAAR) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Badge,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Search TextField
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(
+                    if (searchType == SearchType.NAME) "Search by name..."
+                    else "Search by Aadhaar number..."
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Default.Search, contentDescription = "Search")
+            },
+            trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Clear, contentDescription = "Clear")
+                    }
+                }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (searchType == SearchType.AADHAAR)
+                    KeyboardType.Number else KeyboardType.Text,
+                imeAction = ImeAction.Search
+            ),
+            shape = RoundedCornerShape(12.dp)
+        )
+    }
+}
+
+@Composable
+private fun NoSearchResultsView(searchQuery: String, searchType: SearchType) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            Icons.Default.Search,
+            contentDescription = null,
+            modifier = Modifier.size(48.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "No results found",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "No records match \"$searchQuery\" in ${if (searchType == SearchType.NAME) "name" else "Aadhaar"}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -234,17 +378,6 @@ fun RecordItem(
                         Icons.Default.Edit,
                         contentDescription = "Edit Record",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Delete Record",
-                        tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(20.dp)
                     )
                 }
